@@ -2,13 +2,14 @@ import numpy as np,soundfile as sf,json,subprocess,os
 from scipy.signal import butter,sosfilt,fftconvolve
 SR=48000;L=json.load(open('vo.json'));rng=np.random.default_rng(11)
 os.makedirs('vs',exist_ok=True)
-# deeper and softer: slow the tape a little (bigger chest), then lower the pitch gently
-AF="asetrate=24000*0.90,aresample=48000,atempo=1.06,rubberband=pitch=0.85:formant=preserved,highpass=f=55,equalizer=f=130:t=q:w=0.9:g=3.5,equalizer=f=2800:t=q:w=1:g=-2.5,treble=g=-6:f=5500,deesser=i=0.4,lowpass=f=9500,acompressor=threshold=-24dB:ratio=2:attack=25:release=300"
+# only slightly deeper (under 1 semitone) by plain slowing. The user disliked heavy deepening: no pitch-shift filters here
+AF="asetrate=24000*0.95,aresample=48000:resampler=swr,highpass=f=55,equalizer=f=140:t=q:w=0.9:g=1.5,treble=g=-4:f=6000,lowpass=f=10500"
+OLD=json.load(open('tl_old.json'))['ev'] if os.path.exists('tl_old.json') else None  # keeps line times when only the voice changes
 t=9.0;ev=[]
 for i,(s,x,p,d) in enumerate(L):
     subprocess.run(['ffmpeg','-v','error','-y','-i',f'vo/{i:03d}.wav','-af',AF,'-ac','1','-ar','48000',f'vs/{i:03d}.wav'],check=True)
-    d=sf.info(f'vs/{i:03d}.wav').duration;ev.append(dict(i=i,s=s,t=round(t,2),d=round(d,2),x=x));t+=d+p
-END=np.ceil(t)+300;json.dump(dict(end=float(END),ev=ev),open('tl.json','w'),ensure_ascii=False,indent=0)
+    d=sf.info(f'vs/{i:03d}.wav').duration;t=OLD[i]['t'] if OLD else t;ev.append(dict(i=i,s=s,t=round(t,2),d=round(d,2),x=x));t+=d+p
+END=json.load(open('tl_old.json'))['end'] if OLD else np.ceil(t)+300;json.dump(dict(end=float(END),ev=ev),open('tl.json','w'),ensure_ascii=False,indent=0)
 N=int(END*SR);vo=np.zeros(N+SR*4,np.float32)
 for e in ev:
     a,_=sf.read(f"vs/{e['i']:03d}.wav",dtype='float32');r=np.sqrt((a[np.abs(a)>.01]**2).mean());a*=.085/r
@@ -49,5 +50,5 @@ for ch in(0,1):
     st.append(y)
 v=ir(1.3,5.5);v/=np.sqrt((v**2).sum());wet=fftconvolve(vo[:N],v)[:N].astype(np.float32)
 fade=np.clip(tt/6,0,1)*np.clip((END-tt)/75,0,1)**1.3
-out=np.stack([(s+vo[:N]+wet*.10)*fade for s in st],1)*1.7;print('peak',np.abs(out).max(),'len',END/60)
+out=np.stack([(s+vo[:N]+wet*.05)*fade for s in st],1)*1.7;print('peak',np.abs(out).max(),'len',END/60)
 sf.write('mix.wav',out,SR,subtype='PCM_16')
